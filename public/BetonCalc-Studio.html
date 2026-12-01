@@ -896,7 +896,7 @@
     function checkDeflectionEC2(params) {
       const {
         L_m, b_eff_m, b0_m, h_m, d_m, As_cm2, Mser_kNm, Mg_kNm, mat,
-        I_brute_m4, v_inf_m, k_flex = 10
+        I_brute_m4, v_inf_m, k_flex = 10, phi_ef = 0
       } = params;
 
       const L_safe = Math.max(0.5, L_m);
@@ -930,16 +930,16 @@
       const W1_bot = I_I / Math.max(0.05, v_inf);
       const Mcr_MNm = fctm * W1_bot;
 
-      const beta_dist = 0.5;
       const sigma_s_p = I_II > 0 ? n_eq * (Mser_MNm * (d_m - y_II)) / I_II : 0;
       const sigma_sr = I_II > 0 ? n_eq * (Mcr_MNm * (d_m - y_II)) / I_II : 0;
-      const zeta_p = Mser_MNm > Mcr_MNm ? Math.max(0, 1 - beta_dist * Math.pow(sigma_sr / Math.max(0.1, sigma_s_p), 2)) : 0;
+      const zeta_p = Mser_MNm > Mcr_MNm ? Math.max(0, 1 - Math.pow(sigma_sr / Math.max(0.1, sigma_s_p), 2)) : 0;
 
       const sigma_s_g = I_II > 0 ? n_eq * (Mg_MNm * (d_m - y_II)) / I_II : 0;
-      const zeta_g = Mg_MNm > Mcr_MNm ? Math.max(0, 1 - beta_dist * Math.pow(sigma_sr / Math.max(0.1, sigma_s_g), 2)) : 0;
+      const zeta_g = Mg_MNm > Mcr_MNm ? Math.max(0, 1 - 0.5 * Math.pow(sigma_sr / Math.max(0.1, sigma_s_g), 2)) : 0;
+      const zeta_g_short = Mg_MNm > Mcr_MNm ? Math.max(0, 1 - Math.pow(sigma_sr / Math.max(0.1, sigma_s_g), 2)) : 0;
 
-      const phi_ef = 2.0;
-      const E_cm_eff = mat.Ecm / (1 + phi_ef);
+      const phi_ef_safe = Math.max(0, Number(phi_ef) || 0);
+      const E_cm_eff = mat.Ecm / (1 + phi_ef_safe);
 
       const curv_ser_I = Mser_MNm / (mat.Ecm * I_I);
       const curv_ser_II = Mser_MNm / (mat.Ecm * I_II);
@@ -948,18 +948,19 @@
       const curv_qp_I = Mg_MNm / (E_cm_eff * I_I);
       const curv_qp_II = Mg_MNm / (E_cm_eff * I_II);
       const curv_qp = zeta_g * curv_qp_II + (1 - zeta_g) * curv_qp_I;
+      const curv_g_short = zeta_g_short * (Mg_MNm / (mat.Ecm * I_II)) + (1 - zeta_g_short) * (Mg_MNm / (mat.Ecm * I_I));
 
-      const f_tot_mm = ((curv_qp * L_safe * L_safe) / k_flex + ((curv_ser - curv_qp) * L_safe * L_safe) / k_flex) * 1000;
-      const f_diff_mm = Math.max(0, ((curv_qp - (Mg_MNm / (mat.Ecm * (zeta_g * I_II + (1 - zeta_g) * I_I)))) * L_safe * L_safe) / k_flex) * 1000;
-      const f_nuisible_mm = Math.max(f_diff_mm, f_tot_mm * 0.45);
+      const curv_variable = Math.max(0, curv_ser - curv_g_short);
+      const f_tot_mm = ((curv_qp + curv_variable) * L_safe * L_safe / k_flex) * 1000;
+      const f_nuisible_mm = (curv_variable * L_safe * L_safe / k_flex) * 1000;
 
       const f_adm_mm = (L_safe * 1000) / 250;
       const f_adm_nuis_mm = (L_safe * 1000) / 500;
-      const ok = f_tot_mm <= f_adm_mm && f_nuisible_mm <= f_adm_nuis_mm;
+      const ok = phi_ef_safe > 0 && f_tot_mm <= f_adm_mm && f_nuisible_mm <= f_adm_nuis_mm;
 
       return {
         ok, dispenseOk, l_sur_d_reel, l_sur_d_lim,
-        rho, rho0, f_tot_mm, f_nuisible_mm, f_adm_mm, f_adm_nuis_mm,
+        rho, rho0, phi_ef: phi_ef_safe, f_tot_mm, f_nuisible_mm, f_adm_mm, f_adm_nuis_mm,
         zeta_p, zeta_g, I_I, I_II, y_II
       };
     }
@@ -1513,7 +1514,7 @@
         const hY = h_sem_cm * sc;
         const rPieu = (diam_pieu_cm / 2) * sc;
         const lenPieu = visualPileLenCm * sc;
-        const ent3D = Math.max(rPieu * 2.4, (entraxe_cm || 150) * sc);
+        const ent3D = entraxe_cm * sc;
         const cover3D = Math.max(0.025, Math.min(hY * 0.22, c_enrob * sc));
         const barR = Math.max(0.009, Math.min(0.020, (choiceSemX.phi || 16) * 0.0011));
 
@@ -1526,15 +1527,14 @@
         const colH = Math.max(0.45, Math.min(1.4, (a * 3.2) * sc));
         addBoxWithEdges(group, colW, colH, colD, 0, ySemCenter + hY / 2 + colH / 2, 0, mats.concreteColumn, mats.wireEdges);
 
-        const twinHalfX = Math.min(wX * 0.36, ent3D / 2);
-        const twinHalfZ = Math.min(dZ * 0.36, ent3D / 2);
+        const halfSpacing = ent3D / 2;
         const coords = n_pieux === 1
           ? [[0, 0]]
           : n_pieux === 2
-            ? [[-twinHalfX, 0], [twinHalfX, 0]]
+            ? [[-halfSpacing, 0], [halfSpacing, 0]]
             : n_pieux === 3
-              ? [[-twinHalfX * 0.88, -twinHalfZ * 0.65], [twinHalfX * 0.88, -twinHalfZ * 0.65], [0, twinHalfZ * 0.85]]
-              : [[-twinHalfX * 0.88, -twinHalfZ * 0.88], [twinHalfX * 0.88, -twinHalfZ * 0.88], [twinHalfX * 0.88, twinHalfZ * 0.88], [-twinHalfX * 0.88, twinHalfZ * 0.88]];
+              ? [[-halfSpacing, -ent3D / (2 * Math.sqrt(3))], [halfSpacing, -ent3D / (2 * Math.sqrt(3))], [0, ent3D / Math.sqrt(3)]]
+              : [[-halfSpacing, -halfSpacing], [halfSpacing, -halfSpacing], [halfSpacing, halfSpacing], [-halfSpacing, halfSpacing]];
 
         coords.forEach(([px, pz]) => {
           const pGeo = new THREE.CylinderGeometry(rPieu, rPieu, lenPieu, 20);
@@ -2318,80 +2318,20 @@
     // 2. MOTEUR GÉOTECHNIQUE EUROCODE 7 (EN 1997-1 — APPROCHE 2 / GEO-2)
     // =========================================================================
     function computeEC7Bearing(s, A_m, B_m, sit) {
-      const methode = s.ec7_essai || 'pressiometre';
-      const D_m = Math.max(0.2, s.D_ancrage || 1.0);
-      const gamma_terre = Math.max(0, s.gamma_sol || 19) / 1000;
-      const q0_MPa = gamma_terre * D_m;
-      const solType = s.sol_cat || 'argile_B';
+      const q_adm_ELU = Number(s.q_rd_elu);
+      const q_adm_ELS = Number(s.sigma_sol);
+      const inputOk = Number.isFinite(q_adm_ELU) && q_adm_ELU > 0
+        && Number.isFinite(q_adm_ELS) && q_adm_ELS > 0;
 
-      const gamma_Rv = sit === 'accidentelle' ? 1.05 : 1.40;
-
-      const De_m = D_m;
-      const B_ref = Math.max(0.2, Math.min(A_m, B_m > 0 ? B_m : A_m));
-      const De_sur_B = Math.min(2.0, De_m / B_ref);
-      const B_sur_L = B_m > 0 ? Math.min(1.0, A_m / B_m) : 0;
-
-      if (methode === 'pressiometre') {
-        const ple = Math.max(0.05, s.ple_star || 1.15);
-        let kp0 = 0.80, a_kp = 0.25;
-        if (solType === 'sable_A') { kp0 = 1.00; a_kp = 0.35; }
-        else if (solType === 'sable_B') { kp0 = 1.00; a_kp = 0.50; }
-        else if (solType === 'craie_roche') { kp0 = 1.30; a_kp = 0.50; }
-
-        const kp = kp0 * (1 + 0.2 * B_sur_L) + a_kp * (1 - 0.2 * B_sur_L) * De_sur_B;
-        const qu_MPa = q0_MPa + kp * ple;
-        const q_adm_ELU = q0_MPa + (qu_MPa - q0_MPa) / gamma_Rv;
-        const q_adm_ELS = q0_MPa + (qu_MPa - q0_MPa) / 2.30;
-
-        return {
-          methode: 'pressiometre',
-          label: 'EN 1997-1 • Pressiomètre Ménard (modèle simplifié)',
-          q0_MPa, k_fact: kp, k_symbol: 'k_p', param_val: ple, param_symbol: 'p_{le}^*',
-          qu_MPa, gamma_q: gamma_Rv, q_adm_ELU, q_adm_ELS,
-          formulaHtml: `
-            <p>• <strong>Portance Pressiométrique (modèle simplifié EN 1997-1) :</strong> $p_{le}^* = \\mathbf{${ple.toFixed(2)}\\text{ MPa}}$, encastrement $D = ${D_m.toFixed(2)}\\text{ m}$ ($q_0 = ${q0_MPa.toFixed(3)}\\text{ MPa}$).</p>
-            <p>• Facteur de portance ($D_e/B = ${De_sur_B.toFixed(2)} \\le 2,0$, $B/L = ${B_sur_L.toFixed(2)}$) : $k_p = \\mathbf{${kp.toFixed(3)}}$.</p>
-            <p>• Contrainte ultime : $q_u = q_0 + k_p \\cdot p_{le}^* = \\mathbf{${qu_MPa.toFixed(3)}\\text{ MPa}}$.</p>
-            <p>• Résistance de calcul ELU ($\\gamma_{R,v} = ${gamma_Rv.toFixed(2)}$) : $q_{Rd,ELU} = q_0 + \\frac{q_u - q_0}{\\gamma_{R,v}} = \\mathbf{${q_adm_ELU.toFixed(3)}\\text{ MPa}}$ ($q_{adm,ELS} = ${q_adm_ELS.toFixed(3)}\\text{ MPa}$).</p>
-          `
-        };
-      } else if (methode === 'penetrometre') {
-        const qce = Math.max(0.2, s.qce_cpt || 5.5);
-        let kc0 = 0.32, b_kc = 0.08;
-        if (solType === 'sable_A') { kc0 = 0.14; b_kc = 0.07; }
-        else if (solType === 'sable_B') { kc0 = 0.14; b_kc = 0.10; }
-        else if (solType === 'craie_roche') { kc0 = 0.25; b_kc = 0.12; }
-
-        const kc = kc0 * (1 + 0.2 * B_sur_L) + b_kc * (1 - 0.2 * B_sur_L) * De_sur_B;
-        const qu_MPa = q0_MPa + kc * qce;
-        const q_adm_ELU = q0_MPa + (qu_MPa - q0_MPa) / gamma_Rv;
-        const q_adm_ELS = q0_MPa + (qu_MPa - q0_MPa) / 2.30;
-
-        return {
-          methode: 'penetrometre',
-          label: 'EN 1997-1 • Pénétromètre Statique CPT (modèle simplifié)',
-          q0_MPa, k_fact: kc, k_symbol: 'k_c', param_val: qce, param_symbol: 'q_{ce}',
-          qu_MPa, gamma_q: gamma_Rv, q_adm_ELU, q_adm_ELS,
-          formulaHtml: `
-            <p>• <strong>Portance Pénétrométrique CPT (modèle simplifié EN 1997-1) :</strong> $q_{ce} = \\mathbf{${qce.toFixed(2)}\\text{ MPa}}$, encastrement $D = ${D_m.toFixed(2)}\\text{ m}$ ($q_0 = ${q0_MPa.toFixed(3)}\\text{ MPa}$).</p>
-            <p>• Facteur de portance ($D_e/B = ${De_sur_B.toFixed(2)} \\le 2,0$, $B/L = ${B_sur_L.toFixed(2)}$) : $k_c = \\mathbf{${kc.toFixed(3)}}$.</p>
-            <p>• Contrainte ultime : $q_u = q_0 + k_c \\cdot q_{ce} = \\mathbf{${qu_MPa.toFixed(3)}\\text{ MPa}}$.</p>
-            <p>• Résistance de calcul ELU ($\\gamma_{R,v} = ${gamma_Rv.toFixed(2)}$) : $q_{Rd,ELU} = q_0 + \\frac{q_u - q_0}{\\gamma_{R,v}} = \\mathbf{${q_adm_ELU.toFixed(3)}\\text{ MPa}}$ ($q_{adm,ELS} = ${q_adm_ELS.toFixed(3)}\\text{ MPa}$).</p>
-          `
-        };
-      } else {
-        const q_adm_ELS = Math.max(0.02, s.sigma_sol || 0.25);
-        const gamma_SLS_eff = sit === 'accidentelle' ? 1.75 : 2.30;
-        const qu_MPa = q0_MPa + (q_adm_ELS - q0_MPa) * gamma_SLS_eff;
-        const q_adm_ELU = q0_MPa + (qu_MPa - q0_MPa) / gamma_Rv;
-        return {
-          methode: 'direct',
-          label: 'Contrainte admissible à l\'ELS imposée (q_adm,ELS)',
-          q0_MPa, k_fact: 1, k_symbol: '', param_val: q_adm_ELS, param_symbol: 'q_{adm,ELS}',
-          qu_MPa, gamma_q: gamma_Rv, q_adm_ELU, q_adm_ELS,
-          formulaHtml: `<p>• Contrainte admissible à l'ELS imposée : $q_{adm,ELS} = \\mathbf{${q_adm_ELS.toFixed(3)}\\text{ MPa}}$ ($q_0 = ${q0_MPa.toFixed(3)}\\text{ MPa}$, $q_{Rd,ELU} \\approx ${q_adm_ELU.toFixed(3)}\\text{ MPa}$).</p>`
-        };
-      }
+      return {
+        methode: 'direct',
+        label: 'Résistances de calcul saisies depuis l’étude géotechnique',
+        q0_MPa: 0, k_fact: 1, k_symbol: '', param_val: q_adm_ELU, param_symbol: 'q_{Rd,ELU}',
+        qu_MPa: q_adm_ELU, gamma_q: null, q_adm_ELU, q_adm_ELS, inputOk,
+        formulaHtml: inputOk
+          ? `<p>• Résistances de calcul reprises de l’étude géotechnique : $q_{Rd,ELU} = \\mathbf{${q_adm_ELU.toFixed(3)}\\text{ MPa}}$ et $q_{adm,ELS} = \\mathbf{${q_adm_ELS.toFixed(3)}\\text{ MPa}}$. Aucun calcul de portance à partir des données PMT/CPT n’est effectué ici.</p>`
+          : `<p><strong>Vérification géotechnique non validée :</strong> renseignez les résistances ELU et ELS issues de l’étude géotechnique. Aucune valeur de portance n’est déduite automatiquement.</p>`
+      };
     }
 
     // =========================================================================
@@ -2407,24 +2347,14 @@
         desc: 'Fondation superficielle isolée sous poteau avec poids des terres, surcharge sur remblai, ancrage D et poinçonnement EC2 §6.4.4.',
         getNormNote: () => `<strong>Référentiel actif — Eurocode 2 (EN 1992-1-1) &amp; Eurocode 7 (EN 1997-1) :</strong> Combinaisons $1,35G + 1,5Q$ à l'ELU, portance incluant poids propre, terres et surcharge de remblai, flexion des débords (§9.8.2) et poinçonnement à $2d$ avec majoration d'excentricité $\\beta$ (§6.4.3 / §6.4.4).`,
         fields: [
-          { id: 'ec7_essai', label: 'Méthode géotechnique (EN 1997-1)', type: 'select', options: [
-            { value: 'pressiometre', label: 'Essai Pressiométrique Ménard (ple*, kp)' },
-            { value: 'penetrometre', label: 'Essai Pénétrométrique Statique CPT (qce, kc)' },
-            { value: 'direct', label: 'Contrainte de calcul imposée à l\'ELS (qadm,ELS / σ̄sol,ELS)' }
-          ], val: 'pressiometre' },
-          { id: 'sol_cat', label: 'Catégorie du sol encaissant', type: 'select', showIf: (s) => s.ec7_essai !== 'direct', options: [
-            { value: 'argile_A', label: 'Argiles et limons mous (Classe A)' },
-            { value: 'argile_B', label: 'Argiles et limons fermes à raides (Classe B)' },
-            { value: 'sable_A', label: 'Sables et graves lâches (Classe A)' },
-            { value: 'sable_B', label: 'Sables et graves compacts (Classe B)' },
-            { value: 'craie_roche', label: 'Craies / Marnes / Rochers altérés' }
-          ], val: 'argile_B' },
-          { id: 'ple_star', label: 'Pression limite nette équivalente $p_{le}^*$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'pressiometre', val: 1.15, step: 0.05 },
-          { id: 'qce_cpt', label: 'Résistance de pointe équivalente CPT $q_{ce}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'penetrometre', val: 5.50, step: 0.25 },
+          { id: 'ec7_essai', label: 'Données géotechniques (EN 1997-1)', type: 'select', options: [
+            { value: 'direct', label: 'Résistances de calcul de l’étude géotechnique' }
+          ], val: 'direct' },
           { id: 'D_ancrage', label: 'Profondeur d\'ancrage de la semelle $D$', unit: 'm', val: 1.20, step: 0.1 },
           { id: 'gamma_sol', label: 'Poids volumique des terres $\\gamma_{sol}$', unit: 'kN/m³', val: 19, step: 0.5 },
           { id: 'q_remblai', label: 'Surcharge d\'exploitation sur remblai $q_{remblai}$', unit: 'kN/m²', val: 5.0, step: 0.5 },
-          { id: 'sigma_sol', label: 'Contrainte de calcul à l\'ELS $q_{adm,ELS}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'direct', val: 0.20, step: 0.02 },
+          { id: 'q_rd_elu', label: 'Résistance de calcul du sol ELU $q_{Rd}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
+          { id: 'sigma_sol', label: 'Contrainte limite ELS $q_{adm,ELS}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
           { id: 'N_G', label: 'Effort normal permanent poteau $G_k$', unit: 'kN', val: 450, step: 10 },
           { id: 'N_Q', label: 'Effort normal d\'exploitation poteau $Q_k$', unit: 'kN', val: 200, step: 10 },
           { id: 'M_ser', label: 'Moment fléchissant ELS $M_{ser}$', unit: 'kN.m', val: 25, step: 5 },
@@ -2450,24 +2380,14 @@
         desc: 'Fondation continue sous mur/voile : portance avec terres & remblai, ancrage D, flexion transversale et chaînage longitudinal EC2.',
         getNormNote: () => `<strong>Référentiel actif — Eurocode 2 &amp; Eurocode 7 :</strong> Vérification en bande incluant poids des terres et surcharges sur remblai, ferraillage transversal de flexion des débords et chaînage longitudinal minimal EN 1992-1-1.`,
         fields: [
-          { id: 'ec7_essai', label: 'Méthode géotechnique (EN 1997-1)', type: 'select', options: [
-            { value: 'pressiometre', label: 'Essai Pressiométrique Ménard (ple*, kp)' },
-            { value: 'penetrometre', label: 'Essai Pénétrométrique Statique CPT (qce, kc)' },
-            { value: 'direct', label: 'Contrainte de calcul imposée à l\'ELS (qadm,ELS)' }
-          ], val: 'pressiometre' },
-          { id: 'sol_cat', label: 'Catégorie du sol encaissant', type: 'select', showIf: (s) => s.ec7_essai !== 'direct', options: [
-            { value: 'argile_A', label: 'Argiles et limons mous (Classe A)' },
-            { value: 'argile_B', label: 'Argiles et limons fermes à raides (Classe B)' },
-            { value: 'sable_A', label: 'Sables et graves lâches (Classe A)' },
-            { value: 'sable_B', label: 'Sables et graves compacts (Classe B)' },
-            { value: 'craie_roche', label: 'Craies / Marnes / Rochers altérés' }
-          ], val: 'sable_B' },
-          { id: 'ple_star', label: 'Pression limite nette équivalente $p_{le}^*$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'pressiometre', val: 1.05, step: 0.05 },
-          { id: 'qce_cpt', label: 'Résistance de pointe équivalente CPT $q_{ce}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'penetrometre', val: 6.00, step: 0.25 },
+          { id: 'ec7_essai', label: 'Données géotechniques (EN 1997-1)', type: 'select', options: [
+            { value: 'direct', label: 'Résistances de calcul de l’étude géotechnique' }
+          ], val: 'direct' },
           { id: 'D_ancrage', label: 'Profondeur d\'ancrage de la semelle $D$', unit: 'm', val: 1.00, step: 0.1 },
           { id: 'gamma_sol', label: 'Poids volumique des terres $\\gamma_{sol}$', unit: 'kN/m³', val: 19, step: 0.5 },
           { id: 'q_remblai', label: 'Surcharge d\'exploitation sur remblai $q_{remblai}$', unit: 'kN/m²', val: 5.0, step: 0.5 },
-          { id: 'sigma_sol', label: 'Contrainte de calcul à l\'ELS $q_{adm,ELS}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'direct', val: 0.18, step: 0.02 },
+          { id: 'q_rd_elu', label: 'Résistance de calcul du sol ELU $q_{Rd}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
+          { id: 'sigma_sol', label: 'Contrainte limite ELS $q_{adm,ELS}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
           { id: 'G_ml', label: 'Charge permanente par ml $G_k$', unit: 'kN/ml', val: 180, step: 5 },
           { id: 'Q_ml', label: 'Charge d\'exploitation par ml $Q_k$', unit: 'kN/ml', val: 75, step: 5 },
           { id: 'b0', label: 'Épaisseur du mur / voile $b_w$', unit: 'cm', val: 20, step: 5 },
@@ -2493,7 +2413,7 @@
           ], val: '4' },
           { id: 'diam_pieu_cm', label: 'Diamètre du fût de pieu $\\varnothing_{pieu}$', unit: 'cm', val: 50, step: 5 },
           { id: 'L_pieu_m', label: 'Longueur fiche du pieu $L_{pieu}$', unit: 'm', val: 10.0, step: 0.5 },
-          { id: 'R_cd_pieu_kN', label: 'Résistance admissible / de calcul par pieu $R_{c,d}$', unit: 'kN', val: 850, step: 25 },
+          { id: 'R_cd_pieu_kN', label: 'Résistance de calcul par pieu $R_{c,d}$ (étude géotechnique)', unit: 'kN', val: 0, step: 25 },
           { id: 'D_ancrage', label: 'Profondeur d\'ancrage de la semelle $D$', unit: 'm', val: 1.20, step: 0.1 },
           { id: 'gamma_sol', label: 'Poids volumique des terres $\\gamma_{sol}$', unit: 'kN/m³', val: 19, step: 0.5 },
           { id: 'q_remblai', label: 'Surcharge d\'exploitation sur remblai $q_{remblai}$', unit: 'kN/m²', val: 5.0, step: 0.5 },
@@ -2517,24 +2437,14 @@
         desc: 'Poutre de redressement reliant une semelle excentrée de rive à un appui intérieur : équilibre, terres/remblai, flexion, tranchant, bielles V_Rd,max et flèche EC2.',
         getNormNote: () => `<strong>Référentiel actif — Eurocode 2 &amp; Eurocode 7 :</strong> Redressement excentrique $R_1 = N_1 \\frac{L}{L-e}$, prise en compte du poids des terres et surcharges sur remblai, flexion supérieure/inférieure, cisaillement avec contrôle $V_{Ed} \\le V_{Rd,max}$ (§6.2.3) et flèche (§7.4).`,
         fields: [
-          { id: 'ec7_essai', label: 'Méthode géotechnique (EN 1997-1)', type: 'select', options: [
-            { value: 'pressiometre', label: 'Essai Pressiométrique Ménard (ple*, kp)' },
-            { value: 'penetrometre', label: 'Essai Pénétrométrique Statique CPT (qce, kc)' },
-            { value: 'direct', label: 'Contrainte de calcul imposée à l\'ELS (qadm,ELS)' }
-          ], val: 'pressiometre' },
-          { id: 'sol_cat', label: 'Catégorie du sol encaissant', type: 'select', showIf: (s) => s.ec7_essai !== 'direct', options: [
-            { value: 'argile_A', label: 'Argiles et limons mous (Classe A)' },
-            { value: 'argile_B', label: 'Argiles et limons fermes à raides (Classe B)' },
-            { value: 'sable_A', label: 'Sables et graves lâches (Classe A)' },
-            { value: 'sable_B', label: 'Sables et graves compacts (Classe B)' },
-            { value: 'craie_roche', label: 'Craies / Marnes / Rochers altérés' }
-          ], val: 'argile_B' },
-          { id: 'ple_star', label: 'Pression limite nette équivalente $p_{le}^*$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'pressiometre', val: 1.25, step: 0.05 },
-          { id: 'qce_cpt', label: 'Résistance de pointe équivalente CPT $q_{ce}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'penetrometre', val: 6.50, step: 0.25 },
+          { id: 'ec7_essai', label: 'Données géotechniques (EN 1997-1)', type: 'select', options: [
+            { value: 'direct', label: 'Résistances de calcul de l’étude géotechnique' }
+          ], val: 'direct' },
           { id: 'D_ancrage', label: 'Profondeur d\'ancrage des fondations $D$', unit: 'm', val: 1.20, step: 0.1 },
           { id: 'gamma_sol', label: 'Poids volumique des terres $\\gamma_{sol}$', unit: 'kN/m³', val: 19, step: 0.5 },
           { id: 'q_remblai', label: 'Surcharge d\'exploitation sur remblai $q_{remblai}$', unit: 'kN/m²', val: 5.0, step: 0.5 },
-          { id: 'sigma_sol', label: 'Contrainte de calcul à l\'ELS $q_{adm,ELS}$', unit: 'MPa', showIf: (s) => s.ec7_essai === 'direct', val: 0.20, step: 0.02 },
+          { id: 'q_rd_elu', label: 'Résistance de calcul du sol ELU $q_{Rd}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
+          { id: 'sigma_sol', label: 'Contrainte limite ELS $q_{adm,ELS}$ (étude de sol)', unit: 'MPa', val: 0, step: 0.01 },
           { id: 'N1_G', label: 'Charge permanente poteau rive $G_1$', unit: 'kN', val: 320, step: 10 },
           { id: 'N1_Q', label: 'Charge exploitation poteau rive $Q_1$', unit: 'kN', val: 130, step: 10 },
           { id: 'N2_G', label: 'Charge permanente poteau int. $G_2$', unit: 'kN', val: 500, step: 10 },
@@ -2545,7 +2455,8 @@
           { id: 'B1', label: 'Longueur transversale semelle $B_1$', unit: 'cm', val: 180, step: 5 },
           { id: 'bw', label: 'Largeur poutre de redressement $b_w$', unit: 'cm', val: 35, step: 5 },
           { id: 'h', label: 'Hauteur poutre de redressement $h$', unit: 'cm', val: 75, step: 5 },
-          { id: 'g_pr', label: 'Poids propre + terres sur poutre $g_0$ (0 = auto)', unit: 'kN/ml', val: 0, step: 1 }
+          { id: 'g_pr', label: 'Poids propre + terres sur poutre $g_0$ (0 = auto)', unit: 'kN/ml', val: 0, step: 1 },
+          { id: 'phi_ef', label: 'Coefficient de fluage effectif $\\varphi_{ef}$ (étude de projet)', unit: '—', val: 0, step: 0.1 }
         ]
       },
       {
@@ -2612,7 +2523,8 @@
           { id: 'Mu_dir', label: 'Moment ultime $M_{Ed}$ (si saisie directe)', unit: 'kN.m', showIf: (s) => s.mode_charge === 'direct', val: 150, step: 5 },
           { id: 'Mser_dir', label: 'Moment de service $M_{ser}$ (si saisie directe)', unit: 'kN.m', showIf: (s) => s.mode_charge === 'direct', val: 108, step: 5 },
           { id: 'Vu_dir', label: 'Effort tranchant ultime $V_{Ed}$ (si saisie directe)', unit: 'kN', showIf: (s) => s.mode_charge === 'direct', val: 115, step: 5 },
-          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3, step: 0.5 }
+          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3, step: 0.5 },
+          { id: 'phi_ef', label: 'Coefficient de fluage effectif $\\varphi_{ef}$ (étude de projet)', unit: '—', val: 0, step: 0.1 }
         ]
       },
       {
@@ -2635,7 +2547,8 @@
             { value: 'continu_inter', label: 'Panneau continu intermédiaire (Mt = 0,75 M0, Ma = -0,50 M0)' },
             { value: 'continu_rive', label: 'Panneau continu de rive (Mt = 0,85 M0, Ma = -0,50 M0)' }
           ], val: 'continu_inter' },
-          { id: 'c_enrob', label: 'Enrobage $c_{nom}$', unit: 'cm', val: 2.5, step: 0.5 }
+          { id: 'c_enrob', label: 'Enrobage $c_{nom}$', unit: 'cm', val: 2.5, step: 0.5 },
+          { id: 'phi_ef', label: 'Coefficient de fluage effectif $\\varphi_{ef}$ (étude de projet)', unit: '—', val: 0, step: 0.1 }
         ]
       },
       {
@@ -2661,7 +2574,8 @@
           { id: 'Mu', label: 'Moment fléchissant ultime $M_{Ed}$', unit: 'kN.m', val: 380, step: 10 },
           { id: 'Mser', label: 'Moment fléchissant de service $M_{ser}$', unit: 'kN.m', val: 270, step: 10 },
           { id: 'Vu', label: 'Effort tranchant ultime $V_{Ed}$', unit: 'kN', val: 210, step: 10 },
-          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3, step: 0.5 }
+          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3, step: 0.5 },
+          { id: 'phi_ef', label: 'Coefficient de fluage effectif $\\varphi_{ef}$ (étude de projet)', unit: '—', val: 0, step: 0.1 }
         ]
       },
       {
@@ -2689,7 +2603,8 @@
           { id: 'Mu', label: 'Moment fléchissant ultime $M_{Ed}$', unit: 'kN.m', val: 920, step: 20 },
           { id: 'Mser', label: 'Moment fléchissant de service $M_{ser}$', unit: 'kN.m', val: 650, step: 20 },
           { id: 'Vu', label: 'Effort tranchant ultime $V_{Ed}$', unit: 'kN', val: 410, step: 10 },
-          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3.5, step: 0.5 }
+          { id: 'c_enrob', label: 'Enrobage nominal $c_{nom}$', unit: 'cm', val: 3.5, step: 0.5 },
+          { id: 'phi_ef', label: 'Coefficient de fluage effectif $\\varphi_{ef}$ (étude de projet)', unit: '—', val: 0, step: 0.1 }
         ]
       }
     ];
@@ -3232,11 +3147,15 @@
         B_cm = Math.max(b + 10, B_imp || 180);
       } else {
         const q_surcharge_est_MPa = (1.35 * D_m * gamma_sol + 1.5 * q_remblai) / 1000;
-        const q_net = Math.max(0.03, bearingEst.q_adm_ELU - q_surcharge_est_MPa);
-        const S_req_m2 = Nu_MN / q_net;
+        const q_net = bearingEst.inputOk ? Math.max(0.03, bearingEst.q_adm_ELU - q_surcharge_est_MPa) : 0;
+        const S_req_m2 = q_net > 0 ? Nu_MN / q_net : 0;
         const ratio = Math.max(0.35, a / Math.max(10, b));
-        A_cm = Math.max(a + 20, Math.ceil((Math.sqrt(S_req_m2 * ratio) * 100) / 5) * 5);
-        B_cm = Math.max(b + 20, Math.ceil(((S_req_m2 * 1e4) / A_cm) / 5) * 5);
+        A_cm = q_net > 0
+          ? Math.max(a + 20, Math.ceil((Math.sqrt(S_req_m2 * ratio) * 100) / 5) * 5)
+          : a + 60;
+        B_cm = q_net > 0
+          ? Math.max(b + 20, Math.ceil(((S_req_m2 * 1e4) / A_cm) / 5) * 5)
+          : b + 60;
       }
 
       const A_m = A_cm / 100;
@@ -3273,7 +3192,7 @@
       const sigma_min = (Nser_tot_MN / S_m2) * (1 - (6 * eser_m) / B_m);
 
       const decollementOk = eser_m <= B_m / 6;
-      const solOk = q_ref_ELU <= bearing.q_adm_ELU && q_ref_ELS <= bearing.q_adm_ELS && decollementOk;
+      const solOk = bearing.inputOk && q_ref_ELU <= bearing.q_adm_ELU && q_ref_ELS <= bearing.q_adm_ELS && decollementOk;
       const rigidOk = d_cm >= d_min_cm - 0.1;
 
       const As_x_cm2 = Math.max(((Nu_MN * (A_cm - a)) / (8 * d_cm * mat.fyd)) * 1e4, 0.0013 * B_cm * d_cm);
@@ -3381,8 +3300,10 @@
         B_cm = Math.max(b0 + 10, B_imp);
       } else {
         const q_surcharge_est_MPa = (1.35 * D_m * gamma_sol + 1.5 * q_remblai) / 1000;
-        const q_net = Math.max(0.03, bearingEst.q_adm_ELU - q_surcharge_est_MPa);
-        B_cm = Math.max(b0 + 20, Math.ceil(((Nu_ml_MN / q_net) * 100) / 5) * 5);
+        const q_net = bearingEst.inputOk ? Math.max(0.03, bearingEst.q_adm_ELU - q_surcharge_est_MPa) : 0;
+        B_cm = q_net > 0
+          ? Math.max(b0 + 20, Math.ceil(((Nu_ml_MN / q_net) * 100) / 5) * 5)
+          : b0 + 60;
       }
       const B_m = B_cm / 100;
 
@@ -3407,7 +3328,7 @@
       const bearing = computeEC7Bearing(s, B_m, 10.0, mat.sit);
       const q_sol_ELU = Nu_tot_ml_MN / B_m;
       const q_sol_ELS = Nser_tot_ml_MN / B_m;
-      const solOk = q_sol_ELU <= bearing.q_adm_ELU && q_sol_ELS <= bearing.q_adm_ELS;
+      const solOk = bearing.inputOk && q_sol_ELU <= bearing.q_adm_ELU && q_sol_ELS <= bearing.q_adm_ELS;
       const rigidOk = d_cm >= d_min_cm - 0.1;
 
       const As_t_ml_cm2 = Math.max(((q_sol_ELU * Math.pow(debord_m, 2)) / (2 * (d_cm / 100) * mat.fyd)) * 1e4, 0.0013 * 100 * d_cm);
@@ -3465,7 +3386,7 @@
       const n_pieux = Math.max(1, Math.min(4, parseInt(s.n_pieux || '4', 10)));
       const diam_cm = Math.max(25, s.diam_pieu_cm || 50);
       const L_pieu_m = Math.max(2.0, s.L_pieu_m || 10.0);
-      const R_cd_kN = Math.max(50, s.R_cd_pieu_kN || 850);
+      const R_cd_kN = Math.max(0, s.R_cd_pieu_kN || 0);
       const D_m = Math.max(0.4, s.D_ancrage || 1.2);
       const gamma_sol = Math.max(0, s.gamma_sol || 19);
       const q_remblai = Math.max(0, s.q_remblai || 0);
@@ -3506,17 +3427,24 @@
       const Nu_tot_kN = Nu_pot_kN + 1.35 * (Pp_sem_kN + G_terres_kN) + 1.5 * Q_remblai_kN;
       const Nser_tot_kN = Nser_pot_kN + Pp_sem_kN + G_terres_kN + Q_remblai_kN;
 
-      const bras_levier_x_m = n_pieux === 1 ? 0.15 : entraxe_m / 2;
-      const sum_x2 = n_pieux === 1 ? 0.04 : (n_pieux === 2 ? 2 * Math.pow(entraxe_m / 2, 2) : n_pieux * Math.pow(entraxe_m * 0.55, 2));
+      const bras_levier_x_m = n_pieux === 1 ? 0 : entraxe_m / 2;
+      const sum_x2 = n_pieux === 1 ? 0 : (n_pieux === 2 || n_pieux === 3 ? Math.pow(entraxe_m, 2) / 2 : Math.pow(entraxe_m, 2));
       const dM_pieu_kN = sum_x2 > 0 ? (Math.abs(M_u_kNm) * bras_levier_x_m) / sum_x2 : 0;
+      const momentModelOk = n_pieux > 1 || Math.abs(M_u_kNm) < 1e-9;
+      const layoutFits = n_pieux === 1
+        ? A_sem_cm >= diam_cm && B_sem_cm >= diam_cm
+        : n_pieux === 2
+          ? A_sem_cm >= diam_cm && B_sem_cm >= entraxe_cm + diam_cm
+          : B_sem_cm >= entraxe_cm + diam_cm
+            && A_sem_cm >= (n_pieux === 3 ? Math.sqrt(3) / 2 * entraxe_cm : entraxe_cm) + diam_cm;
 
       const N_pieu_moy_kN = Nu_tot_kN / n_pieux;
       const N_pieu_max_kN = N_pieu_moy_kN + dM_pieu_kN;
       const N_pieu_min_kN = N_pieu_moy_kN - dM_pieu_kN;
 
-      const pieuChargeOk = N_pieu_max_kN <= R_cd_kN;
-      const pieuTractionOk = N_pieu_min_kN >= -0.15 * R_cd_kN;
-      const pieuOk = pieuChargeOk && pieuTractionOk;
+      const pieuChargeOk = R_cd_kN > 0 && N_pieu_max_kN <= R_cd_kN;
+      const pieuTractionOk = N_pieu_min_kN >= 0;
+      const pieuOk = pieuChargeOk && pieuTractionOk && momentModelOk && layoutFits;
 
       const d_sem_m = Math.max(0.20, (h_sem_cm - c_enrob - 2.0) / 100);
       const T_tirant_kN = n_pieux === 1
@@ -3534,10 +3462,11 @@
 
       const ancLiaison = computeAnchorageDetails(choiceSemX.phi || 16, Math.max(25, (B_sem_cm - entraxe_cm) / 2), mat);
       const rebarUserOk = choiceSemX.areaOk && choiceSemX.countOk && choiceSemX.spacingOk && choiceSemY.areaOk && choiceSemY.countOk && choiceSemY.spacingOk && choicePieu.areaOk && choicePieu.countOk && choicePieu.spacingOk;
-      const ok = pieuOk && rebarUserOk;
+      const capChecksCompleted = false;
+      const ok = pieuOk && rebarUserOk && capChecksCompleted;
 
       return {
-        ok, pieuOk, rebarUserOk,
+        ok, pieuOk, rebarUserOk, capChecksCompleted,
         n_pieux, diam_pieu_cm: diam_cm, L_pieu_m, R_cd_kN, entraxe_cm,
         A_sem_cm, B_sem_cm, h_sem_cm, Nu_pot_kN, Nu_tot_kN, Nser_tot_kN,
         Pp_sem_kN, h_terres_m, G_terres_kN, Q_remblai_kN,
@@ -3545,10 +3474,11 @@
         As_tirant_cm2, As_pieu_comp_cm2, choiceSemX, choiceSemY, choicePieu, ancLiaison,
         a, b, D_ancrage: D_m, c_enrob,
         kpis: [
-          { label: 'Effort max / pieu', val: `${N_pieu_max_kN.toFixed(0)} kN`, sub: `R_c,d = ${R_cd_kN.toFixed(0)} kN (${n_pieux} pieu${n_pieux > 1 ? 'x' : ''})`, status: pieuChargeOk ? 'ok' : 'fail' },
+          { label: 'Effort max / pieu', val: `${N_pieu_max_kN.toFixed(0)} kN`, sub: `R_c,d = ${R_cd_kN.toFixed(0)} kN fourni par étude • ${n_pieux} pieu${n_pieux > 1 ? 'x' : ''}`, status: pieuChargeOk && pieuTractionOk && momentModelOk && layoutFits ? 'ok' : 'fail' },
           { label: 'Semelle liaison', val: `${A_sem_cm} × ${B_sem_cm} cm`, sub: `h = ${h_sem_cm} cm • ent. ${entraxe_cm} cm`, status: 'ok' },
           { label: 'Tirants semelle', val: choiceSemX.labelCore, sub: `T_Ed = ${T_tirant_kN.toFixed(0)} kN (${As_tirant_cm2.toFixed(2)} cm²)`, status: rebarUserOk ? 'ok' : 'fail' },
-          { label: 'Armatures / pieu', val: choicePieu.labelCore, sub: `L_fiche = ${L_pieu_m.toFixed(1)} m • Ø${diam_cm} cm`, status: rebarUserOk ? 'ok' : 'fail' }
+          { label: 'Armatures / pieu', val: choicePieu.labelCore, sub: `L_fiche = ${L_pieu_m.toFixed(1)} m • Ø${diam_cm} cm`, status: rebarUserOk ? 'ok' : 'fail' },
+          { label: 'Chevêtre EC2', val: 'À vérifier séparément', sub: 'Cisaillement, poinçonnement, bielles-tirants et ancrages non calculés', status: 'warn' }
         ],
         steps: [
           {
@@ -3558,6 +3488,9 @@
               <p>• Poids propre semelle : $G_{pp} = \\mathbf{${Pp_sem_kN.toFixed(1)}\\text{ kN}}$ ; terres ($h_{terres} = ${h_terres_m.toFixed(2)}\\text{ m}$) : $G_{terres} = \\mathbf{${G_terres_kN.toFixed(1)}\\text{ kN}}$ ; surcharge remblai : $Q_{remblai} = \\mathbf{${Q_remblai_kN.toFixed(1)}\\text{ kN}}$.</p>
               <p>• Effort total ELU : $N_{Ed,tot} = \\mathbf{${Nu_tot_kN.toFixed(1)}\\text{ kN}}$ ($N_{ser,tot} = ${Nser_tot_kN.toFixed(1)}\\text{ kN}$).</p>
               <p>• Effort moyen par pieu : $N_{moy} = \\mathbf{${N_pieu_moy_kN.toFixed(1)}\\text{ kN}}$ ; effort maximal : $N_{max} = \\mathbf{${N_pieu_max_kN.toFixed(1)}\\text{ kN}} \\le R_{c,d} = ${R_cd_kN.toFixed(1)}\\text{ kN}$ (min : ${N_pieu_min_kN.toFixed(1)} kN).</p>
+              <p>• ${n_pieux === 1 && !momentModelOk ? '<strong>Moment non vérifié :</strong> un pieu unique ne peut pas être vérifié par une répartition axiale ; la capacité latérale et le transfert de moment nécessitent une étude spécifique.' : 'Le moment est réparti sur les axes de pieux d’un groupe symétrique ; les effets biaxiaux et la flexibilité du chevêtre ne sont pas modélisés.'}</p>
+              ${pieuTractionOk ? '' : '<p><strong>Traction non vérifiée :</strong> un effort minimal négatif implique une traction dans un pieu ; aucune résistance à l’arrachement n’est modélisée.</p>'}
+              ${layoutFits ? '' : '<p><strong>Implantation non vérifiée :</strong> les dimensions saisies du chevêtre ne permettent pas de respecter l’entraxe et le diamètre des pieux supposés dans le modèle.</p>'}
             `
           },
           {
@@ -3566,6 +3499,13 @@
               <p>• Effort de traction / tirant dans la semelle : $T_{Ed} = \\mathbf{${T_tirant_kN.toFixed(1)}\\text{ kN}}$ $\\rightarrow$ $A_{s,th} = \\mathbf{${As_tirant_cm2.toFixed(2)}\\text{ cm}^2}$.</p>
               <p>• Tirants // B : <strong>${escapeHtml(choiceSemX.text)}</strong> (${escapeHtml(ancLiaison.modeLabel)}) ; // A : <strong>${escapeHtml(choiceSemY.text)}</strong>.</p>
               <p>• Fût de pieu ($\\varnothing ${diam_cm}\\text{ cm}$, $L = ${L_pieu_m.toFixed(1)}\\text{ m}$) : $A_{s,pieu,th} = \\mathbf{${As_pieu_comp_cm2.toFixed(2)}\\text{ cm}^2}$ $\\rightarrow$ <strong>${escapeHtml(choicePieu.text)}</strong>.</p>
+            `
+          },
+          {
+            title: '3. Vérifications du chevêtre à compléter avant toute validation',
+            html: `
+              <p><strong>Aucune conformité globale n’est émise.</strong> Le modèle ne vérifie pas le cisaillement unidirectionnel, le poinçonnement des têtes de pieux, les bielles-tirants, l’éclatement local, les ancrages du tirant ni la flexibilité du chevêtre. Ces vérifications doivent être justifiées selon l’EN 1992-1-1 par le concepteur.</p>
+              <p>La résistance de calcul des pieux et les résistances de sol doivent provenir de l’étude géotechnique applicable (EN 1997-1 et Annexe Nationale).</p>
             `
           }
         ]
@@ -3615,10 +3555,14 @@
       const bearing1 = computeEC7Bearing(s, A1 / 100, B1 / 100, mat.sit);
       const q1_ELU = (R1_u_kN / 1000) / Math.max(0.05, S1_m2);
       const q1_ELS = (R1_ser_kN / 1000) / Math.max(0.05, S1_m2);
-      const sol1Ok = q1_ELU <= bearing1.q_adm_ELU && q1_ELS <= bearing1.q_adm_ELS;
+      const sol1Ok = bearing1.inputOk && q1_ELU <= bearing1.q_adm_ELU && q1_ELS <= bearing1.q_adm_ELS;
 
-      const A2_cm = Math.max(110, Math.ceil((Math.sqrt(((N2_u_kN / 1000) / Math.max(0.04, bearing1.q_adm_ELU)) * 0.8) * 100) / 10) * 10);
-      const B2_cm = Math.max(120, Math.ceil(((((N2_u_kN / 1000) / Math.max(0.04, bearing1.q_adm_ELU)) * 1e4) / A2_cm) / 10) * 10);
+      const A2_cm = bearing1.inputOk
+        ? Math.max(110, Math.ceil((Math.sqrt(((N2_u_kN / 1000) / Math.max(0.04, bearing1.q_adm_ELU)) * 0.8) * 100) / 10) * 10)
+        : 150;
+      const B2_cm = bearing1.inputOk
+        ? Math.max(120, Math.ceil(((((N2_u_kN / 1000) / Math.max(0.04, bearing1.q_adm_ELU)) * 1e4) / A2_cm) / 10) * 10)
+        : 180;
 
       const flexSup = solveFlexionRect(bw_m, h_m, d_m, 0.045, Mu_sup_kNm / 1000, Mser_sup_kNm / 1000, mat);
       const flexInf = solveFlexionRect(bw_m, h_m, d_m, 0.045, Mu_inf_kNm / 1000, Mser_inf_kNm / 1000, mat);
@@ -3638,7 +3582,7 @@
       const defl = checkDeflectionEC2({
         L_m, b_eff_m: bw_m, b0_m: bw_m, h_m, d_m,
         As_cm2: choiceInf.area || flexInf.As_req_cm2,
-        Mser_kNm: Mser_inf_kNm, Mg_kNm: 0.7 * Mser_inf_kNm, mat
+        Mser_kNm: Mser_inf_kNm, Mg_kNm: 0.7 * Mser_inf_kNm, mat, phi_ef: s.phi_ef
       });
 
       const rebarUserOk = choiceSup.areaOk && choiceSup.countOk && choiceSup.spacingOk && choiceInf.areaOk && choiceInf.countOk && choiceInf.spacingOk;
@@ -3838,7 +3782,7 @@
         L_m: L, b_eff_m: b_m, b0_m: b_m, h_m, d_m,
         As_cm2: choiceInf.area || flex.As_req_cm2,
         Mser_kNm, Mg_kNm: s.mode_charge === 'repartie' ? ((s.g || 0) * L * L) / 8 : 0.65 * Mser_kNm,
-        mat
+        mat, phi_ef: s.phi_ef
       });
 
       const rebarUserOk = choiceInf.areaOk && choiceInf.countOk && choiceInf.spacingOk && choiceSup.areaOk && choiceSup.countOk && choiceSup.spacingOk;
@@ -4033,7 +3977,7 @@
       const defl = checkDeflectionEC2({
         L_m: L, b_eff_m: b_m, b0_m, h_m, d_m,
         As_cm2: choiceInf.area || flex.As_req_cm2,
-        Mser_kNm, Mg_kNm: 0.65 * Mser_kNm, mat
+        Mser_kNm, Mg_kNm: 0.65 * Mser_kNm, mat, phi_ef: s.phi_ef
       });
 
       const rebarUserOk = choiceInf.areaOk && choiceInf.countOk && choiceInf.spacingOk && choiceSup.areaOk && choiceSup.countOk && choiceSup.spacingOk;
@@ -4130,7 +4074,7 @@
       const defl = checkDeflectionEC2({
         L_m: L, b_eff_m: bs_m, b0_m: bw_m, h_m, d_m,
         As_cm2: choiceInf.area || flex.As_req_cm2,
-        Mser_kNm, Mg_kNm: 0.65 * Mser_kNm, mat
+        Mser_kNm, Mg_kNm: 0.65 * Mser_kNm, mat, phi_ef: s.phi_ef
       });
 
       const rebarUserOk = choiceInf.areaOk && choiceInf.countOk && choiceInf.spacingOk && choiceSup.areaOk && choiceSup.countOk && choiceSup.spacingOk;
@@ -4382,13 +4326,13 @@
         const { n_pieux, diam_pieu_cm, L_pieu_m, entraxe_cm, A_sem_cm, B_sem_cm, h_sem_cm, choiceSemX, choicePieu, N_pieu_max_kN, ancLiaison, D_ancrage = 1.2, h_terres_m = 0.6 } = data;
         const gamma_sol = data.gamma_sol || 19;
         const q_remblai = data.q_remblai || 0;
-        const maxExtentCm = Math.max(150, B_sem_cm + 50, h_sem_cm + Math.max(95, entraxe_cm * 0.85));
-        const sc = 224 / maxExtentCm;
-        const wSem = Math.max(78, Math.min(220, B_sem_cm * sc));
-        const hSem = Math.max(26, Math.min(62, h_sem_cm * sc));
-        const rPieuPx = Math.max(7, Math.min(22, (diam_pieu_cm / 2) * sc));
-        const hPieu = Math.max(40, Math.min(72, Math.max(85, entraxe_cm * 0.72) * sc));
-        const bpH = 5;
+        const maxExtentCm = Math.max(150, B_sem_cm + 50, A_sem_cm, h_sem_cm + L_pieu_m * 100);
+        const sc = 142 / maxExtentCm;
+        const wSem = B_sem_cm * sc;
+        const hSem = h_sem_cm * sc;
+        const rPieuPx = (diam_pieu_cm / 2) * sc;
+        const hPieu = L_pieu_m * 100 * sc;
+        const bpH = 5 * sc;
         const xSemL = (320 - wSem) / 2;
         const xSemR = xSemL + wSem;
         const ySemT = 74;
@@ -4401,8 +4345,11 @@
         const hookLenPx = Math.max(6, Math.min(hSem - enrobPx - 4, (ancLiaison?.returnLenCm || 10) * sc));
 
         if (!altView) {
-          const twinOffset = Math.min(wSem * 0.34, Math.max(20, (entraxe_cm * sc) / 2));
-          const pieuXs = n_pieux === 1 ? [160] : (n_pieux === 2 ? [160 - twinOffset, 160 + twinOffset] : [160 - twinOffset, 160, 160 + twinOffset]);
+          const halfSpacing = (entraxe_cm * sc) / 2;
+          const pieuXs = n_pieux === 1 ? [160]
+            : n_pieux === 2 ? [160 - halfSpacing, 160 + halfSpacing]
+              : n_pieux === 3 ? [160 - halfSpacing, 160 + halfSpacing, 160]
+                : [160 - halfSpacing, 160 - halfSpacing, 160 + halfSpacing, 160 + halfSpacing];
 
           const pieuxSvg = pieuXs.map((px, idx) => `
             <g class="svg-interactive-zone" data-tip="Pieu ${idx + 1} : Ø${diam_pieu_cm} cm, fiche L=${L_pieu_m.toFixed(1)} m, N_max=${N_pieu_max_kN.toFixed(0)} kN">
@@ -4435,25 +4382,24 @@
           `;
         } else {
           const scPlan = Math.min(220 / B_sem_cm, 152 / A_sem_cm);
-          const wPlan = Math.max(74, Math.min(220, B_sem_cm * scPlan));
-          const hPlan = Math.max(66, Math.min(152, A_sem_cm * scPlan));
+          const wPlan = B_sem_cm * scPlan;
+          const hPlan = A_sem_cm * scPlan;
           const xL = (320 - wPlan) / 2;
           const yT = 26 + (152 - hPlan) / 2;
-          const ox = Math.min(wPlan * 0.28, Math.max(16, (entraxe_cm * scPlan) / 2));
-          const oy = Math.min(hPlan * 0.28, Math.max(16, (entraxe_cm * scPlan) / 2));
+          const halfSpacing = (entraxe_cm * scPlan) / 2;
           const cx = 160, cy = yT + hPlan / 2;
 
           const centers = n_pieux === 1 ? [[cx, cy]]
-            : n_pieux === 2 ? [[cx - ox, cy], [cx + ox, cy]]
-              : n_pieux === 3 ? [[cx - ox * 0.85, cy - oy * 0.65], [cx + ox * 0.85, cy - oy * 0.65], [cx, cy + oy * 0.8]]
-                : [[cx - ox, cy - oy], [cx + ox, cy - oy], [cx - ox, cy + oy], [cx + ox, cy + oy]];
+            : n_pieux === 2 ? [[cx - halfSpacing, cy], [cx + halfSpacing, cy]]
+              : n_pieux === 3 ? [[cx - halfSpacing, cy - entraxe_cm * scPlan / (2 * Math.sqrt(3))], [cx + halfSpacing, cy - entraxe_cm * scPlan / (2 * Math.sqrt(3))], [cx, cy + entraxe_cm * scPlan / Math.sqrt(3)]]
+                : [[cx - halfSpacing, cy - halfSpacing], [cx + halfSpacing, cy - halfSpacing], [cx + halfSpacing, cy + halfSpacing], [cx - halfSpacing, cy + halfSpacing]];
 
           return `
             <svg viewBox="0 0 320 225" class="w-full h-full">
               ${svgDefs()}
               <text x="160" y="15" font-size="8.2" font-family="JetBrains Mono, monospace" font-weight="700" text-anchor="middle" fill="#0f172a">VUE EN PLAN — IMPLANTATION PIEUX &amp; TIRANTS</text>
               <rect x="${xL.toFixed(1)}" y="${yT.toFixed(1)}" width="${wPlan.toFixed(1)}" height="${hPlan.toFixed(1)}" fill="url(#concreteHatch)" stroke="#0f172a" stroke-width="1.5"/>
-              ${centers.map(([px, py], i) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${Math.max(6, Math.min(18, (diam_pieu_cm / 2) * scPlan)).toFixed(1)}" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.4" class="svg-interactive-zone" data-tip="Pieu ${i + 1} : ${choicePieu.labelCore}"/>`).join('')}
+              ${centers.map(([px, py], i) => `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${((diam_pieu_cm / 2) * scPlan).toFixed(1)}" fill="#cbd5e1" stroke="#0f172a" stroke-width="1.4" class="svg-interactive-zone" data-tip="Pieu ${i + 1} : ${choicePieu.labelCore}"/>`).join('')}
               <rect x="${(cx - 14).toFixed(1)}" y="${(cy - 14).toFixed(1)}" width="28" height="28" fill="#e2e8f0" stroke="#0f172a" stroke-width="1.3"/>
               ${drawProportionalScaleBarSVG(B_sem_cm, wPlan, 14, 216)}
               ${drawDimH(xL, xL + wPlan, yT + hPlan + 14, `B = ${B_sem_cm} cm • A = ${A_sem_cm} cm`, showDims)}
